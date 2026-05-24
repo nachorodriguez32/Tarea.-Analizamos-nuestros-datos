@@ -1,0 +1,172 @@
+---
+title: "NosAnalizamos"
+author: "Tu Nombre"
+output:
+  html_document:
+    theme: lumen
+    toc: yes
+  pdf_document:
+    toc: yes
+---
+
+```{r setup, include=FALSE}
+library(knitr)
+opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, fig.align = 'center')
+```
+
+
+#### 1. Instalación de librerías y carga automática de datos
+Vamos a usar `pacman` y leer los datos omitiendo las líneas de texto del principio (empiezan en la fila 25, por lo que saltamos 24). Luego filtramos para que seleccione las filas automáticamente.
+
+```{r}
+install.packages("pacman", repos = "[http://cran.us.r-project.org](http://cran.us.r-project.org)")
+pacman::p_load(tidyverse, GGally, readr, lubridate)
+
+# Cargamos el archivo de 2022 saltando las 24 filas de instrucciones
+datos <- read_tsv("data/NosAutoanalizamos2022 - Hoja1.tsv", skip = 24)
+
+# Selección automática: nos quedamos solo con las filas que tengan un Id válido
+datos <- datos %>% filter(!is.na(Id) & Id != "")
+
+# Eliminamos al usuario martsobm
+datos <- datos %>% filter(Id != "martsobm")
+```
+
+```{r}
+# Seleccionamos las columnas de notas y las arreglamos
+datos <- datos %>%
+  mutate(across(c(ALG, ANM, FP, DCS, MD), ~ gsub(",", ".", .))) %>% # Comas por puntos
+  mutate(across(c(ALG, ANM, FP, DCS, MD), ~ ifelse(. == "NC", "3", .))) %>% # NC por 3
+  mutate(across(c(ALG, ANM, FP, DCS, MD), as.numeric)) # Convertir a número (lo raro pasa a NA)
+
+# Guardamos el data frame limpio en Notas.Rdata como pide el último punto
+save(datos, file = "Notas.Rdata")
+```
+
+```{r}
+estadisticos <- datos %>%
+  select(ALG, ANM, FP, DCS, MD) %>%
+  pivot_longer(everything(), names_to = "Asignatura", values_to = "Nota") %>%
+  group_by(Asignatura) %>%
+  summarise(
+    Valor_Minimo = min(Nota, na.rm = TRUE),
+    Percentil_25 = quantile(Nota, 0.25, na.rm = TRUE),
+    Mediana      = median(Nota, na.rm = TRUE),
+    Valor_Medio  = mean(Nota, na.rm = TRUE),
+    Desviacion   = sd(Nota, na.rm = TRUE),
+    Percentil_75 = quantile(Nota, 0.75, na.rm = TRUE),
+    Valor_Maximo = max(Nota, na.rm = TRUE)
+  ) %>%
+  mutate(across(where(is.numeric), ~ round(., 2))) # Redondeamos a 2 decimales
+
+estadisticos
+```
+
+```{r}
+# Seleccionamos solo las notas para comparar
+notas_limpias <- datos %>% select(ALG, ANM, FP, DCS, MD)
+
+# Gráfico de relaciones completo
+ggpairs(notas_limpias)
+
+# Matrices ignorando los NA (complete.obs)
+matriz_covarianza <- cov(notas_limpias, use = "complete.obs")
+matriz_cor_pearson <- cor(notas_limpias, use = "complete.obs", method = "pearson")
+matriz_cor_spearman <- cor(notas_limpias, use = "complete.obs", method = "spearman")
+
+matriz_cor_pearson
+matriz_cor_spearman
+```
+
+```{r}
+# Pasamos a formato largo para poder usar ggplot
+datos_largos <- datos %>%
+  select(Id, Sex, ALG, ANM, FP, DCS, MD) %>%
+  pivot_longer(cols = c(ALG, ANM, FP, DCS, MD), names_to = "Asignatura", values_to = "Nota") %>%
+  filter(!is.na(Nota))
+
+# Boxplot general
+ggplot(datos_largos, aes(x = Asignatura, y = Nota)) +
+  geom_boxplot(fill = "lightblue") +
+  labs(title = "Boxplots de Calificaciones") +
+  theme_minimal()
+
+# Boxplot coloreado por Sexo
+ggplot(datos_largos, aes(x = Asignatura, y = Nota, fill = Sex)) +
+  geom_boxplot() +
+  labs(title = "Boxplots de Calificaciones por Sexo") +
+  theme_minimal()
+
+# Filtramos a los alumnos que tienen TODAS las notas
+alumnos_completos <- datos %>% drop_na(ALG, ANM, FP, DCS, MD) %>%
+  pivot_longer(cols = c(ALG, ANM, FP, DCS, MD), names_to = "Asignatura", values_to = "Nota")
+
+# Gráfico de líneas y puntos por alumno (X = Id girado 90 grados)
+ggplot(alumnos_completos, aes(x = Id, y = Nota, color = Asignatura, group = Asignatura)) +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1)) +
+  labs(title = "Rendimiento de alumnos con notas en todas las asignaturas")
+```
+
+```{r}
+# Corrección previa de los datos de 2026 (Sexo y numéricas con coma)
+datos <- datos %>%
+  mutate(Sex = case_when(
+    Sex %in% c("M", "Masculino") ~ "M",
+    Sex %in% c("F", "Femenino") ~ "F",
+    TRUE ~ NA_character_
+  )) %>%
+  mutate(across(c(Wr.Hnd, Height, Pulse, Hwork), ~ as.numeric(gsub(",", ".", .))))
+
+# 1. Edad del alumno más joven a 01/02/2026
+# La columna 1 es la fecha de nacimiento. La convertimos a formato fecha
+fechas <- dmy(datos[[1]])
+fecha_joven <- max(fechas, na.rm = TRUE)
+edad <- as.numeric(dmy("01-02-2026") - fecha_joven) / 365.25
+cat("1. Edad más joven:", edad, "\n")
+
+# 2. Alumnos que simultanean trabajo y estudios (Hwork > 0)
+trabajan <- sum(datos$Hwork > 0, na.rm = TRUE)
+cat("2. Trabajan y estudian:", trabajan, "\n")
+
+# 3. Hombres o mujeres fumadoras
+cat("3. Tabla de fumadores:\n")
+table(datos$Sex, datos$Smoke) # Verás en la consola si ganan las F o las M en el "Si"
+
+# 4. Media y varianza de Wr.Hnd según sexo
+stats_mano <- datos %>% 
+  group_by(Sex) %>% 
+  summarise(Media = mean(Wr.Hnd, na.rm = TRUE), Varianza = var(Wr.Hnd, na.rm = TRUE))
+print(stats_mano)
+
+# 5. Relación entre Sexo y NW.Hnd (Chi-cuadrado como en la Práctica 6)
+test_chi <- chisq.test(table(datos$Sex, datos$NW.Hnd))
+print(test_chi)
+
+# 6. Relación lineal Height y Wr.Hnd (Pearson)
+cor_alt_mano <- cor(datos$Height, datos$Wr.Hnd, use = "complete.obs", method = "pearson")
+cat("6. Correlación Altura-Mano:", cor_alt_mano, "\n")
+
+# 7. Outliers en Height (Filtro Hampel como en Práctica 5)
+mediana_alt <- median(datos$Height, na.rm = TRUE)
+mad_alt <- mad(datos$Height, na.rm = TRUE)
+outliers_altura <- datos %>% filter(abs(Height - mediana_alt) > 3 * mad_alt)
+cat("7. Número de Outliers por Hampel:", nrow(outliers_altura), "\n")
+
+# 8. Imputación generalizada de FP
+media_fp <- mean(datos$FP, na.rm = TRUE)
+cat("8. Imputación generalizada FP:", media_fp, "\n")
+
+# 9. Imputación condicionada por PulseCat
+datos <- datos %>% mutate(PulseCat = ifelse(Pulse >= 65, "PulseH", "PulseL"))
+imputacion_casos <- datos %>% group_by(PulseCat) %>% summarise(Media_FP = mean(FP, na.rm = TRUE))
+print(imputacion_casos)
+
+# 10. Relación entre Pulse y ALG
+cor_pulso_alg <- cor(datos$Pulse, datos$ALG, use = "complete.obs", method = "pearson")
+cat("10. Correlación Pulso-ALG:", cor_pulso_alg, "\n")
+```
+
+
